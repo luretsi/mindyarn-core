@@ -1,0 +1,106 @@
+# =============================================================================
+# MindYarn - .dockerignore
+# Excludes files/directories from Docker build context for security & speed
+# =============================================================================
+
+# ── Version control ───────────────────────────────────────────────────────────
+.git
+.gitignore
+.gitattributes
+.github
+
+# ── Python artifacts ──────────────────────────────────────────────────────────
+__pycache__
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# ── Virtual environments ──────────────────────────────────────────────────────
+.venv
+venv/
+env/
+ENV/
+.env.local
+.env.*.local
+
+# ── Secrets and credentials - NEVER include in image ─────────────────────────
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+credentials/
+
+# ── Development data ──────────────────────────────────────────────────────────
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+logs/
+*.log
+
+# ── IDE / Editor configs ──────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── Documentation (not needed at runtime) ────────────────────────────────────
+docs/
+*.md
+!README.md
+
+# ── Test files (not needed in production image) ──────────────────────────────
+tests/
+test_*.py
+*_test.py
+
+# ── CI/CD configs ────────────────────────────────────────────────────────────
+.github/
+.circleci/
+.travis.yml
+Jenkinsfile
+
+# ── Docker files (avoid recursive context) ───────────────────────────────────
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+
+# ── Node / Frontend assets (if any) ──────────────────────────────────────────
+node_modules/
+npm-debug.log
+yarn-error.log
+.npm
+
+# ── Temporary / OS files ─────────────────────────────────────────────────────
+tmp/
+temp/
+*.tmp
+*.bak
+*.backup
+
+# ── Spec / planning docs (not needed at runtime) ─────────────────────────────
+MINDYARN_SPECIFICATION.md
+IMPLEMENTATION_PLAN.md
+PROJECT_STATUS.md
+VISION.md

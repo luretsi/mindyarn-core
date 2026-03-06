@@ -1,0 +1,344 @@
+# =============================================================================
+# MindYarn AI Agent Framework
+# Docker Compose - Development & Staging Orchestration
+# =============================================================================
+# Usage:
+#   Development:  docker compose up
+#   Production:   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Services:
+#   api          - FastAPI application (agent runtime)
+#   worker       - Celery background worker
+#   beat         - Celery periodic task scheduler
+#   redis        - Message broker + cache
+#   chromadb     - Vector store for agent memory
+#   flower       - Celery monitoring dashboard (dev only)
+# =============================================================================
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-healthcheck-defaults: &healthcheck-defaults
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 15s
+
+services:
+
+  # ── FastAPI Application ─────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+      args:
+        APP_USER: mindyarn
+        APP_UID: "1001"
+        APP_GID: "1001"
+    image: mindyarn/api:${MINDYARN_VERSION:-dev}
+    container_name: mindyarn-api
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      MINDYARN_ENV: ${MINDYARN_ENV:-development}
+      MINDYARN_LOG_LEVEL: ${MINDYARN_LOG_LEVEL:-DEBUG}
+      REDIS_URL: redis://redis:6379/0
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: "8001"
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      # Application data (persistent per customer in production)
+      - api-data:/data
+      # Development: mount source for hot-reload (remove in prod)
+      - .:/app:ro
+    networks:
+      - mindyarn-internal
+      - mindyarn-external
+    deploy:
+      resources:
+        limits:
+          # Standard tier defaults (overridden per customer in prod)
+          cpus: "2.0"
+          memory: 4G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    security_opt:
+      - no-new-privileges:true
+    read_only: false          # set true in prod, use tmpfs for /tmp
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    logging: *default-logging
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+
+  # ── Celery Worker ───────────────────────────────────────────────────────────
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: mindyarn/api:${MINDYARN_VERSION:-dev}
+    container_name: mindyarn-worker
+    restart: unless-stopped
+    command:
+      - python
+      - -m
+      - celery
+      - -A
+      - orchestration.scheduler.celery_app
+      - worker
+      - --loglevel=${CELERY_LOG_LEVEL:-info}
+      - --concurrency=${CELERY_CONCURRENCY:-4}
+      - --max-tasks-per-child=100
+      - --queues=default,high_priority,background
+    depends_on:
+      redis:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      MINDYARN_ENV: ${MINDYARN_ENV:-development}
+      REDIS_URL: redis://redis:6379/0
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: "8001"
+    volumes:
+      - worker-data:/data
+      - .:/app:ro
+    networks:
+      - mindyarn-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    logging: *default-logging
+    healthcheck:
+      <<: *healthcheck-defaults
+      test:
+        - CMD
+        - python
+        - -m
+        - celery
+        - -A
+        - orchestration.scheduler.celery_app
+        - inspect
+        - ping
+        - -d
+        - celery@$$HOSTNAME
+
+  # ── Celery Beat Scheduler ───────────────────────────────────────────────────
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: mindyarn/api:${MINDYARN_VERSION:-dev}
+    container_name: mindyarn-beat
+    restart: unless-stopped
+    command:
+      - python
+      - -m
+      - celery
+      - -A
+      - orchestration.scheduler.celery_app
+      - beat
+      - --loglevel=${CELERY_LOG_LEVEL:-info}
+      - --scheduler=celery.beat:PersistentScheduler
+      - --schedule=/data/celerybeat-schedule
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      MINDYARN_ENV: ${MINDYARN_ENV:-development}
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - beat-data:/data
+      - .:/app:ro
+    networks:
+      - mindyarn-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+        reservations:
+          cpus: "0.1"
+          memory: 128M
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    logging: *default-logging
+
+  # ── Redis (Message Broker + Cache) ─────────────────────────────────────────
+  redis:
+    image: redis:7.2-alpine
+    container_name: mindyarn-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly yes
+      - --appendfsync everysec
+      - --maxmemory 512mb
+      - --maxmemory-policy allkeys-lru
+      - --requirepass ${REDIS_PASSWORD:-changeme_in_production}
+      - --loglevel notice
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - mindyarn-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 768M
+        reservations:
+          cpus: "0.1"
+          memory: 128M
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      <<: *healthcheck-defaults
+      test:
+        - CMD
+        - redis-cli
+        - -a
+        - ${REDIS_PASSWORD:-changeme_in_production}
+        - ping
+
+  # ── ChromaDB (Vector Store) ─────────────────────────────────────────────────
+  chromadb:
+    image: chromadb/chroma:0.5.23
+    container_name: mindyarn-chromadb
+    restart: unless-stopped
+    environment:
+      CHROMA_SERVER_AUTHN_PROVIDER: chromadb.auth.token_authn.TokenAuthenticationServerProvider
+      CHROMA_SERVER_AUTHN_CREDENTIALS: ${CHROMA_AUTH_TOKEN:-changeme_in_production}
+      CHROMA_SERVER_CORS_ALLOW_ORIGINS: '["http://localhost:8000"]'
+      ANONYMIZED_TELEMETRY: "false"
+      PERSIST_DIRECTORY: /chroma/data
+    ports:
+      - "${CHROMA_PORT:-8001}:8000"
+    volumes:
+      - chroma-data:/chroma/data
+    networks:
+      - mindyarn-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 2G
+        reservations:
+          cpus: "0.25"
+          memory: 512M
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/heartbeat"]
+
+  # ── Flower (Celery monitoring - dev only) ───────────────────────────────────
+  flower:
+    image: mher/flower:2.0
+    container_name: mindyarn-flower
+    restart: unless-stopped
+    command:
+      - celery
+      - --broker=redis://:${REDIS_PASSWORD:-changeme_in_production}@redis:6379/0
+      - flower
+      - --port=5555
+      - --basic-auth=${FLOWER_USER:-admin}:${FLOWER_PASSWORD:-admin}
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "${FLOWER_PORT:-5555}:5555"
+    networks:
+      - mindyarn-internal
+      - mindyarn-external
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+    profiles:
+      - dev       # Only started with: docker compose --profile dev up
+    logging: *default-logging
+
+# ── Named Volumes ─────────────────────────────────────────────────────────────
+volumes:
+  api-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_PATH:-./data/api}
+  worker-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_PATH:-./data/worker}
+  beat-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_PATH:-./data/beat}
+  redis-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_PATH:-./data/redis}
+  chroma-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_PATH:-./data/chroma}
+
+# ── Networks ──────────────────────────────────────────────────────────────────
+networks:
+  # Internal: service-to-service communication (no external access)
+  mindyarn-internal:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+
+  # External: for services that need external connectivity (api, flower)
+  mindyarn-external:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.1.0/24

@@ -1,0 +1,98 @@
+# =============================================================================
+# MindYarn AI Agent Framework — .gitignore
+# =============================================================================
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.installed.cfg
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.whl
+MANIFEST
+
+# ── Virtual environments ──────────────────────────────────────────────────────
+.venv/
+venv/
+ENV/
+env/
+.env.local
+.env.*.local
+
+# ── Secrets / credentials — NEVER commit these ───────────────────────────────
+.env
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+credentials.json
+
+# ── Test artefacts ────────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+coverage-*.xml
+htmlcov/
+.tox/
+nosetests.xml
+test-results/
+
+# ── Type checking ─────────────────────────────────────────────────────────────
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pytype/
+
+# ── Linting / formatting ──────────────────────────────────────────────────────
+.ruff_cache/
+
+# ── Data directories (mounted volumes — keep structure, not content) ──────────
+data/chromadb/*
+!data/chromadb/.gitkeep
+data/logs/*
+!data/logs/.gitkeep
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# ── Docker ────────────────────────────────────────────────────────────────────
+.docker/
+
+# ── IDE / editors ─────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── Jupyter ───────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb
+
+# ── Documentation build ───────────────────────────────────────────────────────
+site/
+docs/_build/
+
+# ── CI artefacts ──────────────────────────────────────────────────────────────
+bandit-report.json
+pip-audit-report.json
+trivy-results.sarif
+
+# ── Node (if any frontend tooling is added) ───────────────────────────────────
+node_modules/
