@@ -131,6 +131,7 @@ function App() {
   const [activityLog, setActivityLog] = usePersistentState<ActivityEvent[]>("mindyarn.activities", DEFAULT_ACTIVITIES)
   const [chatHistory, setChatHistory] = usePersistentState<ChatMessage[]>("mindyarn.chat", [])
   const [scheduleDrafts, setScheduleDrafts] = usePersistentState<ScheduleDraft[]>("mindyarn.schedule-drafts", [])
+  const [authNotice, setAuthNotice] = useState<{ tone: "neutral" | "danger" | "success"; message: string } | null>(null)
   const [storedSessionId, setStoredSessionId] = usePersistentState<string>(
     "mindyarn.session-id",
     createId("session"),
@@ -159,6 +160,16 @@ function App() {
       authRefreshToken: "",
       authUser: null,
     }))
+  }
+
+  const appendActivity = (event: Omit<ActivityEvent, "id">) => {
+    setActivityLog((current) => [
+      {
+        ...event,
+        id: createId("activity"),
+      },
+      ...current,
+    ].slice(0, 24))
   }
 
   const healthQuery = useQuery({
@@ -198,24 +209,68 @@ function App() {
 
   const loginMutation = useMutation({
     mutationFn: (payload: LoginInput) => api.login(settings.apiBaseUrl, payload),
-    onSuccess: applyAuthSession,
+    onMutate: () => setAuthNotice(null),
+    onSuccess: (session) => {
+      applyAuthSession(session)
+      setAuthNotice({
+        tone: "success",
+        message: `Signed in as ${session.user.email}.`,
+      })
+      appendActivity({
+        kind: "system",
+        title: "Signed in",
+        description: `${session.user.email} is connected to ${session.user.customer_id}.`,
+        tone: "system",
+        badge: "Auth",
+        at: new Date().toISOString(),
+        href: "/settings",
+      })
+    },
   })
 
   const registerMutation = useMutation({
     mutationFn: (payload: RegisterInput) => api.register(settings.apiBaseUrl, payload),
-    onSuccess: applyAuthSession,
+    onMutate: () => setAuthNotice(null),
+    onSuccess: (session) => {
+      applyAuthSession(session)
+      setAuthNotice({
+        tone: "success",
+        message: `Account created for ${session.user.email}. You are now signed in.`,
+      })
+      appendActivity({
+        kind: "system",
+        title: "Account created",
+        description: `${session.user.email} joined ${session.user.customer_id}.`,
+        tone: "system",
+        badge: "Auth",
+        at: new Date().toISOString(),
+        href: "/settings",
+      })
+    },
   })
 
   const refreshMutation = useMutation({
     mutationFn: () => api.refresh(settings.apiBaseUrl, refreshToken),
-    onSuccess: applyAuthSession,
+    onMutate: () => setAuthNotice(null),
+    onSuccess: (session) => {
+      applyAuthSession(session)
+      setAuthNotice({
+        tone: "neutral",
+        message: `Session refreshed for ${session.user.email}.`,
+      })
+    },
   })
 
   const logoutMutation = useMutation({
     mutationFn: () => api.logout(settings.apiBaseUrl, token, refreshToken || undefined),
+    onMutate: () => setAuthNotice(null),
     onSuccess: () => {
       clearAuthSession()
       queryClient.clear()
+      setAuthNotice({
+        tone: "neutral",
+        message: "Signed out and cleared the local session.",
+      })
     },
   })
 
@@ -234,16 +289,6 @@ function App() {
   const cancelScheduleMutation = useMutation({
     mutationFn: (jobId: string) => api.cancelSchedule(settings.apiBaseUrl, token, jobId),
   })
-
-  const appendActivity = (event: Omit<ActivityEvent, "id">) => {
-    setActivityLog((current) => [
-      {
-        ...event,
-        id: createId("activity"),
-      },
-      ...current,
-    ].slice(0, 24))
-  }
 
   const submitQuickCapture = async (payload: MemoryStoreRequest) => {
     const result = await storeMemoryMutation.mutateAsync(payload)
@@ -586,6 +631,7 @@ function App() {
                   onRegister={(payload) => registerMutation.mutateAsync(payload)}
                   onRefresh={() => refreshMutation.mutateAsync()}
                   onLogout={() => logoutMutation.mutateAsync()}
+                  authNotice={authNotice}
                   loginError={toMessage(loginMutation.error)}
                   registerError={toMessage(registerMutation.error)}
                   refreshError={toMessage(refreshMutation.error)}
@@ -1445,6 +1491,7 @@ function SettingsPage(props: {
   onRegister: (payload: RegisterInput) => Promise<unknown>
   onRefresh: () => Promise<unknown>
   onLogout: () => Promise<unknown>
+  authNotice: { tone: "neutral" | "danger" | "success"; message: string } | null
   loginError: string | null
   registerError: string | null
   refreshError: string | null
@@ -1539,7 +1586,7 @@ function SettingsPage(props: {
             <section className="panel surface-card">
               <PanelHeader title="Authentication" eyebrow="Built-in email/password auth" />
               <div className="settings-form">
-                {authError ? <InlineNotice tone="danger" message={authError} /> : null}
+                {authError ? <InlineNotice tone="danger" message={authError} /> : props.authNotice ? <InlineNotice tone={props.authNotice.tone} message={props.authNotice.message} /> : null}
 
                 <div className="auth-grid">
                   <form className="auth-card surface-control" onSubmit={submitLogin}>
@@ -1757,7 +1804,7 @@ function LoadingPanel(props: { label: string }) {
   )
 }
 
-function InlineNotice(props: { tone: "danger" | "neutral"; message: string }) {
+function InlineNotice(props: { tone: "danger" | "neutral" | "success"; message: string }) {
   return <div className={`notice ${props.tone}`}>{props.message}</div>
 }
 

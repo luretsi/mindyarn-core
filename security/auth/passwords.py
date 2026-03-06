@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-from passlib.context import CryptContext
+import bcrypt
 
-_PASSWORD_CONTEXT = CryptContext(schemes=["bcrypt"], deprecated="auto")
+BCRYPT_PASSWORD_MAX_BYTES = 72
 
 
 def hash_password(password: str) -> str:
-    """Return a bcrypt hash for *password*."""
-    return _PASSWORD_CONTEXT.hash(password)
+    """Return a password hash for *password*."""
+    password_bytes = password.encode("utf-8")
+    return bcrypt.hashpw(password_bytes, bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(password: str, hashed_password: str | None) -> bool:
     """Return ``True`` when *password* matches *hashed_password*."""
     if not hashed_password:
         return False
-    return _PASSWORD_CONTEXT.verify(password, hashed_password)
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), hashed_password.encode("utf-8"))
+    except ValueError:
+        return False
+    except TypeError:
+        return False

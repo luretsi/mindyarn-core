@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mindyarn.db import User
-from .passwords import hash_password, verify_password
+from .passwords import BCRYPT_PASSWORD_MAX_BYTES, hash_password, verify_password
 from .tokens import (
     create_access_token,
     create_refresh_token,
@@ -64,6 +64,10 @@ def _normalize_customer_id(customer_id: str | None) -> str:
 def _validate_password(password: str) -> None:
     if len(password) < 8:
         raise PasswordPolicyError("Password must be at least 8 characters long")
+    if len(password.encode("utf-8")) > BCRYPT_PASSWORD_MAX_BYTES:
+        raise PasswordPolicyError(
+            f"Password must be at most {BCRYPT_PASSWORD_MAX_BYTES} bytes when UTF-8 encoded"
+        )
 
 
 def serialize_user(user: User) -> dict[str, object]:
@@ -123,7 +127,9 @@ async def create_user(
     if existing is not None:
         raise DuplicateUserError("A user with that email already exists in this workspace")
 
-    existing_customer_stmt = select(user_model.id).where(user_model.customer_id == normalized_customer_id).limit(1)
+    existing_customer_stmt = (
+        select(user_model.id).where(user_model.customer_id == normalized_customer_id).limit(1)
+    )
     is_first_user = (await session.execute(existing_customer_stmt)).scalar_one_or_none() is None
 
     user = User(

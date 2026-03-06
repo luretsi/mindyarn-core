@@ -1185,6 +1185,18 @@ body {
   border-color: rgba(240, 68, 56, 0.18);
 }
 
+.notice.neutral {
+  color: #21455b;
+  background: rgba(77, 170, 221, 0.12);
+  border-color: rgba(77, 170, 221, 0.18);
+}
+
+.notice.success {
+  color: #1f6a3a;
+  background: rgba(54, 179, 126, 0.14);
+  border-color: rgba(54, 179, 126, 0.2);
+}
+
 .mobile-nav {
   display: none;
 }

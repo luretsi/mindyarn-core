@@ -241,6 +241,10 @@ class TestAuthMiddlewareDispatch:
         assert body["error"] == "unauthorized"
         assert "detail" in body
 
+    def test_options_request_bypasses_auth(self):
+        resp = self._sync_client().options("/protected")
+        assert resp.status_code != 401
+
     # ── Protected routes — invalid tokens ─────────────────────────────
 
     def test_protected_invalid_signature_returns_401(self):
@@ -346,6 +350,7 @@ class TestDecodeToken:
         token = _make_token(secret=self._secret, exp_offset=-1)
         payload, err = self._mw._decode_token(token)
         assert payload is None
+        assert err is not None
         assert "expired" in err.lower()
 
     def test_invalid_signature_returns_error(self):
@@ -361,16 +366,19 @@ class TestDecodeToken:
         token = jwt.encode(payload_dict, self._secret, algorithm="HS256")
         payload, err = self._mw._decode_token(token)
         assert payload is None
+        assert err is not None
         assert "cid" in err.lower()
 
     def test_roles_parsed(self):
         token = _make_token(secret=self._secret, extra_claims={"roles": ["viewer", "editor"]})
         payload, err = self._mw._decode_token(token)
         assert err is None
+        assert payload is not None
         assert payload.roles == ["viewer", "editor"]
 
     def test_roles_defaults_to_empty_list(self):
         token = _make_token(secret=self._secret)  # no roles claim
         payload, err = self._mw._decode_token(token)
         assert err is None
+        assert payload is not None
         assert payload.roles == []

@@ -98,23 +98,23 @@ class TokenPayload:
 class AuthMiddleware(BaseHTTPMiddleware):
     """Starlette/FastAPI middleware that enforces JWT bearer authentication.
 
-        Args:
-            app: The ASGI application to wrap.
-            secret_key: HMAC secret used to verify token signatures.
-            algorithm: JWT signing algorithm.  Default ``"HS256"``.
-            unprotected_paths: Additional paths to exempt from auth checks.
-                These are merged with the module-level :data:`UNPROTECTED_PATHS`.
+    Args:
+        app: The ASGI application to wrap.
+        secret_key: HMAC secret used to verify token signatures.
+        algorithm: JWT signing algorithm.  Default ``"HS256"``.
+        unprotected_paths: Additional paths to exempt from auth checks.
+            These are merged with the module-level :data:`UNPROTECTED_PATHS`.
 
-        Raises:
-            ValueError: If ``secret_key`` is shorter than 32 characters.
+    Raises:
+        ValueError: If ``secret_key`` is shorter than 32 characters.
 
-        Example::
+    Example::
 
-            app.add_middleware(
-                AuthMiddleware,
-                secret_key=settings.secret_key,
-            )
-        """
+        app.add_middleware(
+            AuthMiddleware,
+            secret_key=settings.secret_key,
+        )
+    """
 
     def __init__(
         self,
@@ -140,14 +140,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         """Validate the bearer token before forwarding the request.
 
-            Args:
-                request: Incoming HTTP request.
-                call_next: The next ASGI handler in the chain.
+        Args:
+            request: Incoming HTTP request.
+            call_next: The next ASGI handler in the chain.
 
-            Returns:
-                Either a ``401``/``403`` JSON error response, or the response
-                produced by the downstream handler.
-            """
+        Returns:
+            Either a ``401``/``403`` JSON error response, or the response
+            produced by the downstream handler.
+        """
+        # ── Exempt CORS preflight requests ────────────────────────────
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
         # ── Exempt paths ──────────────────────────────────────────────
         path = request.url.path
         if path in self._exempt or any(path.startswith(p) for p in UNPROTECTED_PREFIXES):
@@ -189,13 +193,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
     def _decode_token(self, token: str) -> tuple[TokenPayload | None, str | None]:
         """Decode and validate a JWT token string.
 
-            Args:
-                token: Raw JWT string (without ``Bearer `` prefix).
+        Args:
+            token: Raw JWT string (without ``Bearer `` prefix).
 
-            Returns:
-                A ``(TokenPayload, None)`` tuple on success, or
-                ``(None, error_message)`` on failure.
-            """
+        Returns:
+            A ``(TokenPayload, None)`` tuple on success, or
+            ``(None, error_message)`` on failure.
+        """
         try:
             raw: dict = decode_token(
                 token,
@@ -225,12 +229,12 @@ class AuthMiddleware(BaseHTTPMiddleware):
     def _unauthorized(detail: str) -> JSONResponse:
         """Return a 401 JSON response.
 
-            Args:
-                detail: Human-readable error message.
+        Args:
+            detail: Human-readable error message.
 
-            Returns:
-                :class:`fastapi.responses.JSONResponse` with HTTP 401.
-            """
+        Returns:
+            :class:`fastapi.responses.JSONResponse` with HTTP 401.
+        """
         return JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED,
             content={"error": "unauthorized", "detail": detail},

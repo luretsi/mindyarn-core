@@ -41,6 +41,8 @@ dependencies = [
     # Web framework
     "fastapi>=0.111,<1",
     "uvicorn[standard]>=0.30",
+    "PyJWT>=2.8,<3",
+    "passlib[bcrypt]>=1.7.4,<2",
     # Task queue
     "celery[redis]>=5.4,<6",
     "redis>=5.0,<6",

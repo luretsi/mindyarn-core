@@ -5,18 +5,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-
-try:
-    import httpx
-    from httpx import ASGITransport
-
-    _HTTPX_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    _HTTPX_AVAILABLE = False
+import httpx
+from httpx import ASGITransport
 
 from security.auth import clear_revoked_tokens
-
-pytestmark = pytest.mark.skipif(not _HTTPX_AVAILABLE, reason="httpx not installed")
 
 _BASE_URL = "http://localhost"
 
@@ -103,3 +95,13 @@ async def test_login_rejects_wrong_password(app):
             json={"email": payload["email"], "password": "wrong password"},
         )
         assert login_response.status_code == 401
+
+
+async def test_register_rejects_passwords_longer_than_bcrypt_limit(app):
+    payload = _register_payload()
+    payload["password"] = "p" * 80
+
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url=_BASE_URL) as client:
+        register_response = await client.post("/api/v1/auth/register", json=payload)
+        assert register_response.status_code == 422, register_response.text
+        assert "at most 72 bytes" in register_response.json()["detail"]
