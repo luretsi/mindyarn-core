@@ -13,7 +13,7 @@ Run in production (via Dockerfile CMD):
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator, cast
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,6 +24,7 @@ from api.middleware import AuthMiddleware, RequestLoggingMiddleware
 from api.v1.router import api_router
 from config.logging import configure_logging, get_logger
 from config.settings import get_settings
+from mindyarn.db import close_db, init_db
 
 logger = get_logger(__name__)
 
@@ -36,7 +37,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Runs startup logic before the application starts accepting requests
     and shutdown logic when the application is stopping.
     """
-    settings = get_settings()
+    settings: Any = get_settings()
     configure_logging()
 
     logger.info(
@@ -47,6 +48,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
 
     # Phase 1: Pre-warm the agent stack so the first request isn't slow
+    await init_db()
+
     try:
         from api.v1.endpoints.chat import _get_master_agent  # noqa: PLC0415
         await _get_master_agent()
@@ -64,7 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     logger.info("mindyarn.shutdown", reason="lifespan_exit")
 
-    # TODO Phase 1: Close database connections
+    await close_db()
     # TODO Phase 1: Flush observability buffers
 
 
@@ -75,7 +78,7 @@ def create_app() -> FastAPI:
     Returns:
         Configured FastAPI application.
     """
-    settings = get_settings()
+    settings: Any = get_settings()
 
     app = FastAPI(
         title="MindYarn AI Agent Framework",
@@ -108,10 +111,10 @@ def create_app() -> FastAPI:
     )
 
     # ── Request logging (inject trace IDs, log every request) ────────────────
-    app.add_middleware(RequestLoggingMiddleware)
+    app.add_middleware(cast(Any, RequestLoggingMiddleware))
 
     # ── Auth (validate JWT bearer tokens on protected routes) ────────────────
-    app.add_middleware(AuthMiddleware, secret_key=settings.secret_key)
+    app.add_middleware(cast(Any, AuthMiddleware), secret_key=settings.secret_key)
 
     # ── API Routes ────────────────────────────────────────────────────────────
     app.include_router(api_router, prefix="/api")

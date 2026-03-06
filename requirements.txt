@@ -45,6 +45,7 @@ aiohttp>=3.9.0,<4.0.0                  # Alternative async HTTP
 
 # ── Authentication & Security ─────────────────────────────────────────────────
 python-jose[cryptography]>=3.3.0,<4.0.0  # JWT tokens
+PyJWT>=2.8.0,<3.0.0                      # JWT encode/decode runtime used by API
 passlib[bcrypt]>=1.7.4,<2.0.0            # Password hashing
 cryptography>=42.0.0,<43.0.0             # Encryption primitives
 

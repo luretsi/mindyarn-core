@@ -29,27 +29,14 @@ environment.  The secret must be at least 32 characters.
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
-from typing import Sequence
+from typing import Any, Sequence
 
-try:
-    import jwt  # PyJWT
-    from jwt.exceptions import DecodeError, ExpiredSignatureError, InvalidTokenError
-
-    _JWT_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    _JWT_AVAILABLE = False
-
-try:
-    from fastapi import Request, status
-    from fastapi.responses import JSONResponse
-    from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-    from starlette.responses import Response
-
-    _FASTAPI_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    _FASTAPI_AVAILABLE = False
+from fastapi import Request, status
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.responses import Response
+from security.auth import ACCESS_TOKEN_TYPE, TokenError, decode_token
 
 # ---------------------------------------------------------------------------
 # Paths that bypass authentication entirely
@@ -64,6 +51,9 @@ UNPROTECTED_PATHS: frozenset[str] = frozenset(
         "/openapi.json",
         "/api/v1/health",
         "/api/v1/ready",
+        "/api/v1/auth/login",
+        "/api/v1/auth/register",
+        "/api/v1/auth/refresh",
     }
 )
 
@@ -105,10 +95,8 @@ class TokenPayload:
 # ---------------------------------------------------------------------------
 
 
-if _FASTAPI_AVAILABLE:
-
-    class AuthMiddleware(BaseHTTPMiddleware):
-        """Starlette/FastAPI middleware that enforces JWT bearer authentication.
+class AuthMiddleware(BaseHTTPMiddleware):
+    """Starlette/FastAPI middleware that enforces JWT bearer authentication.
 
         Args:
             app: The ASGI application to wrap.
@@ -128,29 +116,29 @@ if _FASTAPI_AVAILABLE:
             )
         """
 
-        def __init__(
-            self,
-            app,  # type: ignore[type-arg]
-            *,
-            secret_key: str,
-            algorithm: str = "HS256",
-            unprotected_paths: Sequence[str] = (),
-        ) -> None:
-            super().__init__(app)
-            if len(secret_key) < 32:
-                raise ValueError(
-                    "MINDYARN_SECRET_KEY must be at least 32 characters for HS256 security."
-                )
-            self._secret_key = secret_key
-            self._algorithm = algorithm
-            self._exempt: frozenset[str] = UNPROTECTED_PATHS | frozenset(unprotected_paths)
+    def __init__(
+        self,
+        app,  # type: ignore[type-arg]
+        *,
+        secret_key: str,
+        algorithm: str = "HS256",
+        unprotected_paths: Sequence[str] = (),
+    ) -> None:
+        super().__init__(app)
+        if len(secret_key) < 32:
+            raise ValueError(
+                "MINDYARN_SECRET_KEY must be at least 32 characters for HS256 security."
+            )
+        self._secret_key = secret_key
+        self._algorithm = algorithm
+        self._exempt: frozenset[str] = UNPROTECTED_PATHS | frozenset(unprotected_paths)
 
-        async def dispatch(
-            self,
-            request: Request,
-            call_next: RequestResponseEndpoint,
-        ) -> Response:
-            """Validate the bearer token before forwarding the request.
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: RequestResponseEndpoint,
+    ) -> Response:
+        """Validate the bearer token before forwarding the request.
 
             Args:
                 request: Incoming HTTP request.
@@ -160,36 +148,46 @@ if _FASTAPI_AVAILABLE:
                 Either a ``401``/``403`` JSON error response, or the response
                 produced by the downstream handler.
             """
-            # ── Exempt paths ──────────────────────────────────────────────
-            path = request.url.path
-            if path in self._exempt or any(path.startswith(p) for p in UNPROTECTED_PREFIXES):
-                return await call_next(request)
-
-            # ── Extract bearer token ──────────────────────────────────────
-            auth_header = request.headers.get("Authorization", "")
-            if not auth_header.startswith("Bearer "):
-                return self._unauthorized("Missing or malformed Authorization header")
-
-            token = auth_header.removeprefix("Bearer ").strip()
-            if not token:
-                return self._unauthorized("Empty bearer token")
-
-            # ── Decode and validate ───────────────────────────────────────
-            payload, error = self._decode_token(token)
-            if error:
-                return self._unauthorized(error)
-
-            # Attach decoded payload so handlers can read identity
-            request.state.token_payload = payload
-
+        # ── Exempt paths ──────────────────────────────────────────────
+        path = request.url.path
+        if path in self._exempt or any(path.startswith(p) for p in UNPROTECTED_PREFIXES):
             return await call_next(request)
 
-        # ------------------------------------------------------------------
-        # Private helpers
-        # ------------------------------------------------------------------
+        # ── Extract bearer token ──────────────────────────────────────
+        auth_header = request.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return self._unauthorized("Missing or malformed Authorization header")
 
-        def _decode_token(self, token: str) -> tuple[TokenPayload | None, str | None]:
-            """Decode and validate a JWT token string.
+        token = auth_header.removeprefix("Bearer ").strip()
+        if not token:
+            return self._unauthorized("Empty bearer token")
+
+        # ── Decode and validate ───────────────────────────────────────
+        payload, error = self._decode_token(token)
+        if error:
+            return self._unauthorized(error)
+        assert payload is not None
+
+        # Attach decoded payload so handlers can read identity
+        request.state.token_payload = payload
+        request.state.token_claims = {
+            "sub": payload.sub,
+            "cid": payload.cid,
+            "exp": payload.exp,
+            "roles": payload.roles,
+            "jti": payload.jti,
+            "iat": payload.iat,
+            "type": ACCESS_TOKEN_TYPE,
+        }
+
+        return await call_next(request)
+
+    # ------------------------------------------------------------------
+    # Private helpers
+    # ------------------------------------------------------------------
+
+    def _decode_token(self, token: str) -> tuple[TokenPayload | None, str | None]:
+        """Decode and validate a JWT token string.
 
             Args:
                 token: Raw JWT string (without ``Bearer `` prefix).
@@ -198,45 +196,34 @@ if _FASTAPI_AVAILABLE:
                 A ``(TokenPayload, None)`` tuple on success, or
                 ``(None, error_message)`` on failure.
             """
-            if not _JWT_AVAILABLE:
-                # PyJWT not installed — allow all in dev/test to avoid hard crash
-                return (
-                    TokenPayload(sub="dev-user", cid="dev-customer", exp=int(time.time()) + 3600),
-                    None,
-                )
-
-            try:
-                raw: dict = jwt.decode(
-                    token,
-                    self._secret_key,
-                    algorithms=[self._algorithm],
-                    options={"require": ["sub", "exp"]},
-                )
-            except ExpiredSignatureError:
-                return None, "Token has expired"
-            except DecodeError:
-                return None, "Token signature is invalid"
-            except InvalidTokenError as exc:
-                return None, f"Token is invalid: {exc}"
-
-            # Validate required custom claims
-            cid = raw.get("cid")
-            if not cid:
-                return None, "Token is missing required 'cid' (customer ID) claim"
-
-            payload = TokenPayload(
-                sub=str(raw["sub"]),
-                cid=str(cid),
-                exp=int(raw["exp"]),
-                roles=list(raw.get("roles", [])),
-                jti=raw.get("jti"),
-                iat=raw.get("iat"),
+        try:
+            raw: dict = decode_token(
+                token,
+                expected_type=ACCESS_TOKEN_TYPE,
+                secret_key=self._secret_key,
+                algorithm=self._algorithm,
             )
-            return payload, None
+        except TokenError as exc:
+            return None, str(exc)
 
-        @staticmethod
-        def _unauthorized(detail: str) -> JSONResponse:
-            """Return a 401 JSON response.
+        # Validate required custom claims
+        cid = raw.get("cid")
+        if not cid:
+            return None, "Token is missing required 'cid' (customer ID) claim"
+
+        payload = TokenPayload(
+            sub=str(raw["sub"]),
+            cid=str(cid),
+            exp=int(raw["exp"]),
+            roles=list(raw.get("roles", [])),
+            jti=str(raw["jti"]) if raw.get("jti") is not None else None,
+            iat=int(raw["iat"]) if raw.get("iat") is not None else None,
+        )
+        return payload, None
+
+    @staticmethod
+    def _unauthorized(detail: str) -> JSONResponse:
+        """Return a 401 JSON response.
 
             Args:
                 detail: Human-readable error message.
@@ -244,16 +231,8 @@ if _FASTAPI_AVAILABLE:
             Returns:
                 :class:`fastapi.responses.JSONResponse` with HTTP 401.
             """
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"error": "unauthorized", "detail": detail},
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-else:  # pragma: no cover
-
-    class AuthMiddleware:  # type: ignore[no-redef]
-        """Stub when FastAPI is not installed (allows import without error)."""
-
-        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
-            raise ImportError("fastapi is required to use AuthMiddleware")
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"error": "unauthorized", "detail": detail},
+            headers={"WWW-Authenticate": "Bearer"},
+        )

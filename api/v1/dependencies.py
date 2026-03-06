@@ -21,11 +21,14 @@ Usage in an endpoint::
 
 from __future__ import annotations
 
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 
 from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.middleware.auth import TokenPayload
+from mindyarn.db import get_db as _get_db
+from mindyarn.db import init_db
 from mindyarn.memory.vector_store import EmbeddingProvider, VectorStore, VectorStoreBackend
 
 # ---------------------------------------------------------------------------
@@ -60,6 +63,21 @@ def get_current_user(request: Request) -> TokenPayload:
     return payload
 
 
+async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
+    """Provide a database session, initialising the DB lazily if needed."""
+    try:
+        async with _get_db() as session:
+            yield session
+            return
+    except RuntimeError as exc:
+        if "initialised" not in str(exc):
+            raise
+
+    await init_db()
+    async with _get_db() as session:
+        yield session
+
+
 # ---------------------------------------------------------------------------
 # VectorStore dependency
 # ---------------------------------------------------------------------------
@@ -86,7 +104,7 @@ async def get_vector_store(
     """
     from config.settings import get_settings
 
-    settings = get_settings()
+    settings: Any = get_settings()
     vs_cfg = settings.vector_store
 
     # Select backend: use in-memory backend in testing to avoid ChromaDB I/O.
